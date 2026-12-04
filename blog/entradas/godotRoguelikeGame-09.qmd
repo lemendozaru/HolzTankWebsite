@@ -1,0 +1,144 @@
+---
+title: "Creando un jueguito Roguelike. Parte 9"
+date: 2026-10-22
+date-modified: 2026-10-22
+categories: [GameDev, Roguelike, Godot]
+draft: false
+---
+
+![](media/godotEngineLogo.png)
+
+## Mecánicas de combate
+
+Implementaremos la habilidad del jugador para defenderse disparando proyectiles. Para ello, tendremos que configurar una escena para el proyectil, apuntando con el ratón y generando proyectiles que se muevan con dirección al cursor.
+
+### Disparando
+
+Para habilitar el combate crearemos el objeto que el jugador disparará. Crearemos una escena que maneje el movimiento y detección de colisiones del proyectil.
+
+#### Escena del proyectil
+
+El proyectil será un objeto físico que detecta cuando ha golpeado algo. Un `Area2D` será perfecto para esto, ya que no deseamos que empuje algo o sea influenciado por otras fuerzas ajenas.
+
+Crearemos una nueva escena con un nodo del tipo mencionado como su raíz y lo llamaremos `Proyectil`. Entonces le anidamos un nodo `Sprite2D` y le llamamos solo como `Sprite`. Luego nos aseguramos de instanciarla como escena hija de `Principal` en `nivel_01.tscn`.
+
+Para la textura del sprite seleccionaremos el asset `Weapons.png` y editamos su región de manera que quede el sprite deseado. Lo rotaremos de acuerdo a nuestro gusto. Sigue agregarle una forma de colisión, que en este caso será una circular cuyo radio ajustamos para que coincida con nuestro proyectil.
+
+#### Programando el proyectil
+
+Creamos un script adjunto a `Proyectil` y lo guardamos como `proyectil.gd`. Como lo que queremos es detectar cuando el proyectil ha golpeado un cuerpo, lo conectaremos a una señal tipo `body_entered()` desde el script `proyectil.gd`.
+
+Luego editamos el archivo con el siguiente código:
+
+```gdscript
+extends Area2D
+
+# Controla qué tan rápido se mueve el proyectil
+@export var velocidad_base : float = 100
+# Referencia a quien disparó el proyectil
+var propietario : CharacterBody2D
+
+# Called when the node enters the scene tree for the first time.
+func _ready() -> void:
+	pass # Replace with function body.
+
+
+# Mueve el proyectil siguiendo su propio eje vertical
+func _process(delta: float) -> void:
+	# Movimiento hacia "arriba", la rotación determina la dirección
+	translate(-transform.y * velocidad_base * delta)
+
+
+# Cuando ocurre una colisión verifica si fue con el propietario y si no,
+# causa daño y se autodestruye
+func _on_body_entered(body: Node2D) -> void:
+	# Ignora al propietario que disparó
+	if body == propietario:
+		return
+
+	# Cualquier cuerpo con herido() puede ser dañado
+	if body.has_method("herido"):
+		body.herido(1)
+	queue_free()
+```
+
+#### Actualizando al jugador
+
+El anterior programa hace referencia a una función `herido()`, la cual no está implementada en el script del jugador. Para arreglarlo, abrimos `personaje.gd` y lo editamos para agregarla, aunque sea solo mencionada:
+
+```gdscript
+func herido(cantidad : int):
+	pass
+```
+
+#### Ciclo de vida del proyectil
+
+Por cuestiones de rendimiento, debemos "matar" al proyectil después de cierto tiempo, ya que si no, continuará existiendo en la escena aunque no sea visible. Para ello, crearemos un temporizador. Seleccionamos `Proyectil` y le anidamos un nodo `Timer`. Cambiamos su *Wait Time* a `3` segundos y activamos tanto *One Shot* como *Autostart*.
+
+Enseguida conectamos la señal `timeout()` del temporizador al nodo `Proyectil`. En la función generada borraremos al proyectil:
+
+```gdscript
+func _on_timer_timeout() -> void:
+	queue_free()
+```
+
+#### Implementando el disparo
+
+Abrimos el script `personaje.gd` y agregamos las siguientes variables al principio del programa:
+
+```gdscript
+# Tiempo entre disparos
+@export var cadencia : float = 0.4
+# Almacena el tiempo desde el último disparo
+var marca_tiempo : float
+
+# Precarga
+var escena_proyectil : PackedScene = preload("res://Escenas/Proyectiles/proyectil.tscn")
+```
+
+Enseguida editamos la función `_process()` para gestionar la entrada del disparo. Ya hemos calculado la dirección hacia el cursor, así que toca verificar que se ha presionado el botón correspondiente y asegurarnos que podemos disparar con base en la cadencia y el tiempo. Para ello nos colocamos al final de la función y la dejamos tal como se muestra:
+
+```gdscript
+func _process(delta: float) -> void:
+	var posicion_raton : Vector2 = get_global_mouse_position()
+	var direccion_raton : Vector2 = (posicion_raton - global_position).normalized()
+	pivote_arma.rotation_degrees = rad_to_deg(direccion_raton.angle()) + 90
+
+	sprite.flip_h = direccion_raton.x < 0
+
+	if Input.is_action_pressed("atacar"):
+		# Establecemos un tiempo de recarga entre disparos
+		if Time.get_unix_time_from_system() - marca_tiempo > cadencia:
+			_disparar()
+```
+
+Debemos implementar la función `disparar()`. Lo haremos justo después de `_process()`:
+
+```gdscript
+func _disparar():
+	marca_tiempo = Time.get_unix_time_from_system()
+
+	# Genera un proyectil en el cañón y lo orienta con base en este
+	var bala = escena_proyectil.instantiate()
+	get_tree().root.add_child(bala)
+	bala.global_position = cannon.global_position
+	bala.rotation = pivote_arma.rotation
+
+	# Etiquetamos al proyectil para que no dañe a quien lo disparó
+	bala.propietario = self
+```
+
+Esta función:
+
+1. Actualiza el temporizador de disparo.
+2. Crea una nueva instancia del proyectil.
+3. La agrega a la raíz de la escena, para que se pueda mover de manera independiente al jugador.
+4. La posiciona en el cañón.
+5. Hace que coincida con la rotación del arma.
+6. Configura al jugador como el propietario para evitar que le haga daño.
+
+Podemos ejecutar el juego y deberíamos poder disparar.
+
+
+
+
